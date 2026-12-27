@@ -1,0 +1,92 @@
+name: Build Windows VST3
+
+# One-click cloud build (no Visual Studio needed on your PC):
+#   Actions tab -> "Build Windows VST3" -> Run workflow
+#   Download the artifact "BattleDJ_Turntable_VST3_v2_Windows" when it turns green.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - "CMakeLists.txt"
+      - "Source/**"
+      - "Build_VST3.cmd"
+      - ".github/workflows/build-windows-vst3.yml"
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "Source/**"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-vst3:
+    name: Windows VST3 + Standalone (Release, BattleDJ Turntable v2)
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (JUCE 8.0.15 via FetchContent)
+        shell: pwsh
+        run: |
+          # Let CMake pick the Visual Studio generator installed on the runner.
+          cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build Release (BattleDJ_Turntable_v2_VST3 + BattleDJ_Turntable_v2_Standalone)
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target BattleDJ_Turntable_v2_VST3 BattleDJ_Turntable_v2_Standalone --parallel
+
+      - name: Stage BattleDJ_Turntable_v2.vst3 + Standalone exe
+        shell: pwsh
+        run: |
+          $artefactDir = Join-Path $PWD "build/BattleDJ_Turntable_v2_artefacts/Release"
+          $vst3Dir = Join-Path $artefactDir "VST3"
+
+          if (-not (Test-Path $vst3Dir)) {
+            throw "VST3 output folder not found: $vst3Dir"
+          }
+
+          $vst3 = Get-ChildItem -Path $vst3Dir -Directory -Filter "*.vst3" | Select-Object -First 1
+          if (-not $vst3) {
+            Get-ChildItem -Recurse $artefactDir | ForEach-Object { Write-Host $_.FullName }
+            throw "No .vst3 bundle found in $vst3Dir"
+          }
+
+          $dist = Join-Path $PWD "dist"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+
+          $target = Join-Path $dist "BattleDJ_Turntable_v2.vst3"
+          if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+          Copy-Item -Recurse -Path $vst3.FullName -Destination $target
+
+          $exe = Join-Path $artefactDir "Standalone/BattleDJ Turntable v2.exe"
+          if (Test-Path $exe) {
+            Copy-Item -Path $exe -Destination (Join-Path $dist "BattleDJ_Turntable_v2_Standalone.exe") -Force
+          } else {
+            Write-Host "Standalone exe not found at $exe (only the VST3 will be uploaded)"
+          }
+
+          Write-Host "Staged artifacts:"
+          Get-ChildItem -Recurse $dist | ForEach-Object { Write-Host ("  " + $_.FullName) }
+
+      - name: Upload BattleDJ_Turntable_v2.vst3
+        uses: actions/upload-artifact@v4
+        with:
+          name: BattleDJ_Turntable_VST3_v2_Windows
+          path: dist/BattleDJ_Turntable_v2.vst3
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Standalone (optional, quick test without a DAW)
+        uses: actions/upload-artifact@v4
+        with:
+          name: BattleDJ_Turntable_v2_Standalone_Windows
+          path: dist/BattleDJ_Turntable_v2_Standalone.exe
+          if-no-files-found: warn
+          retention-days: 30
